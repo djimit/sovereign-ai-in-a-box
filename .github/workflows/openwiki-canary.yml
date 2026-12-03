@@ -1,0 +1,36 @@
+name: OpenWiki policy canary
+on:
+  workflow_call:
+    inputs:
+      implementation-sha:
+        description: Immutable commit containing the public canary implementation
+        required: true
+        type: string
+permissions: {}
+jobs:
+  policy:
+    name: OpenWiki synthetic policy checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      OPENWIKI_IMPLEMENTATION_SHA: ${{ inputs.implementation-sha }}
+    steps:
+      - name: Fetch only the public OpenWiki test harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${OPENWIKI_IMPLEMENTATION_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          dest="${RUNNER_TEMP}/openwiki-control"
+          git init -q "$dest"
+          git -C "$dest" -c credential.helper= -c core.hooksPath=/dev/null fetch --no-tags --depth=1 \
+            https://github.com/djimit/sovereign-ai-in-a-box.git "$OPENWIKI_IMPLEMENTATION_SHA"
+          [[ "$(git -C "$dest" rev-parse FETCH_HEAD)" == "$OPENWIKI_IMPLEMENTATION_SHA" ]]
+          git -C "$dest" archive FETCH_HEAD ops/openwiki | tar -xf - -C "$dest"
+      - name: Test contract without tokens, repository checkout or publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}/openwiki-control/ops/openwiki"
+          python3 -m unittest discover -s tests -p 'test_reference.py' -v
+          bash -n worker/local-run.sh
+          printf '%s\n' 'Synthetic canary passed. Production wiki refresh remains suspended.' >> "$GITHUB_STEP_SUMMARY"
